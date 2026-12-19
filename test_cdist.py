@@ -21,20 +21,22 @@ def test_cdist(benchmark, backend, size):
         pytest.importorskip("cuvs", exc_type=ImportError)
         from cupyx.scipy.spatial.distance import cdist as cupy_cdist
 
-        x, y = cp.asarray(a), cp.asarray(b)
-        stream = cp.cuda.get_current_stream()
-        # Finish the host-to-device copies and first-use initialization before timing.
-        cupy_cdist(x, y)
-        stream.synchronize()
+        # Complete input transfers before the harness warms up and times cdist.
+        x = cp.asarray(a, blocking=True)
+        y = cp.asarray(b, blocking=True)
 
         if hasattr(benchmark, "meter"):
             benchmark.meter = "bx:cupy"
             result = benchmark(cupy_cdist, x, y)
         else:
-            # Native pytest-benchmark has no meter. Wait once inside each call.
+            # Native pytest-benchmark lacks benchx's fixture hook. Use the same meter.
+            from benchx.adapters.benchx_params import resolve_meter
+
+            meter = resolve_meter("bx:cupy")
+
             def synchronized_cdist(x, y):
                 result = cupy_cdist(x, y)
-                stream.synchronize()
+                meter.sync(result)
                 return result
 
             result = benchmark(synchronized_cdist, x, y)
