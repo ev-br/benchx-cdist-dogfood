@@ -1,0 +1,19 @@
+{
+  "schema_version": "benchx/config/0.1.0",
+  "adapter": {
+    "name": "pytest-benchmark",
+    "suite": "test_cdist.py",
+    "precision": {
+      "repetitions": {
+        "mode": "fixed",
+        "levels": [
+          {"unit": "process", "n": 1},
+          {"unit": "value", "n": 5}
+        ]
+      },
+      "calibration": {"mode": "adaptive", "minimum_sample_seconds": 0.02},
+      "warmup": {"mode": "count", "n_warmup": 1}
+    }
+  },
+  "compare": {"profile": "variants", "rounds": 6}
+}

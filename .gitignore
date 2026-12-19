@@ -1,0 +1,11 @@
+.venv/
+.benchmarks/
+.cache/
+.pytest_cache/
+.ruff_cache/
+__pycache__/
+results/
+store.parquet*
+store.jsonl*
+reports/
+wheels/
