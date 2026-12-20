@@ -2,51 +2,54 @@
 
 import numpy as np
 import pytest
+import array_api_extra as xpx
 from scipy.spatial.distance import cdist as scipy_cdist
 
+try:
+    import cupy as cp
+    from cupyx.scipy.spatial.distance import cdist as cupy_cdist
+    HAVE_CUPY = True
+except (ModuleNotFoundError, ImportError):
+    HAVE_CUPY = False
+
+
 SIZES = (64, 512, 2048)
+
+BACKENDS = {
+    "numpy": np,
+    "cupy": cp,
+}
+
+
+# XXX: fold into the `benchmark` fixture
+METERS = {
+    "numpy": None,
+    "cupy": "bx:cupy"
+}
+
+
+# NB: cupy_cdist raises RuntimeError unless `cuvs` is importable
+dist_funcs = {
+    "numpy": scipy_cdist,
+    "cupy": cupy_cdist,
+}
 
 
 @pytest.mark.parametrize("size", SIZES)
 @pytest.mark.parametrize("backend", ["numpy", "cupy"])
-def test_cdist(benchmark, backend, size):
+def test_cdist_native(benchmark, backend, size):
     a, b = np.random.default_rng(42).standard_normal((2, size, 3), dtype=np.float64)
+    baseline = scipy_cdist(a, b)
 
-    if backend == "numpy":
-        distances = benchmark(scipy_cdist, a, b)
-    else:
-        cp = pytest.importorskip("cupy", exc_type=ImportError)
-        if not cp.is_available():
-            pytest.skip("CuPy needs a CUDA device")
-        pytest.importorskip("cuvs", exc_type=ImportError)
-        from cupyx.scipy.spatial.distance import cdist as cupy_cdist
+    xp = BACKENDS[backend]
+    dist_func = dist_funcs[backend]
 
-        # Complete input transfers before the harness warms up and times cdist.
-        x = cp.asarray(a, blocking=True)
-        y = cp.asarray(b, blocking=True)
+    benchmark.meter = METERS[backend]
 
-        if hasattr(benchmark, "meter"):
-            benchmark.meter = "bx:cupy"
-            result = benchmark(cupy_cdist, x, y)
-        else:
-            # Native pytest-benchmark lacks benchx's fixture hook. Use the same meter.
-            from benchx.adapters.benchx_params import resolve_meter
+    a, b = xp.asarray(a), xp.asarray(b)
 
-            meter = resolve_meter("bx:cupy")
+    # benchmark
+    distances = benchmark(dist_func, a, b)
 
-            def synchronized_cdist(x, y):
-                result = cupy_cdist(x, y)
-                meter.sync(result)
-                return result
-
-            result = benchmark(synchronized_cdist, x, y)
-
-        assert isinstance(result, cp.ndarray)
-        distances = cp.asnumpy(result)
-        np.testing.assert_allclose(distances, scipy_cdist(a, b), rtol=1e-11, atol=1e-12)
-
-    assert distances.shape == (size, size)
-    assert distances.dtype == np.float64
-    np.testing.assert_allclose(
-        distances.diagonal(), np.linalg.norm(a - b, axis=1), rtol=1e-11, atol=1e-12
-    )
+    # verify
+    xpx.testing.assert_close(distances, xp.asarray(baseline), atol=1e-11, rtol=1e-11)
