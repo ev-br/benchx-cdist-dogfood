@@ -5,6 +5,10 @@ import pytest
 import array_api_extra as xpx
 from scipy.spatial.distance import cdist as scipy_cdist
 
+# XXX move to conftest.py
+from benchx.pytest import array_meter_defaults as benchx_meter_defaults
+
+
 try:
     import cupy as cp
     from cupyx.scipy.spatial.distance import cdist as cupy_cdist
@@ -29,14 +33,6 @@ BACKENDS = {
 }
 
 
-# XXX: fold into the `benchmark` fixture
-METERS = {
-    "numpy": None,
-    "cupy": "bx:cupy",
-    "torch": "bx:torch-cuda",
-}
-
-
 # NB: cupy_cdist raises RuntimeError unless `cuvs` is importable
 dist_funcs = {
     "numpy": scipy_cdist,
@@ -53,8 +49,6 @@ def test_cdist_native(benchmark, backend, size):
 
     xp = BACKENDS[backend]
     dist_func = dist_funcs[backend]   # scipy_backend_for
-
-    benchmark.meter = METERS[backend]  # XXX
 
     a, b = xp.asarray(a), xp.asarray(b)
 
