@@ -1,5 +1,5 @@
 [build-system]
-requires = ["meson-python", "pythran"]
+requires = ["meson-python", "pythran>=0.19"]
 build-backend = "mesonpy"
 
 [project]
