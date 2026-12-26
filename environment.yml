@@ -1,0 +1,26 @@
+# mamba env create -n benchx-cdist -f environment.yml
+# mamba activate benchx-cdist
+# python -m pip install --no-build-isolation ./multi_cdist
+name: benchx-cdist
+channels:
+  - nodefaults
+dependencies:
+  # Put cuVS first so strict channel priority finds compatible RAPIDS rmm builds.
+  - rapidsai::cuvs
+  - conda-forge::python=3.13
+  - conda-forge::numpy
+  - conda-forge::scipy
+  - conda-forge::cuda-version=12.9
+  - conda-forge::cupy
+  - conda-forge::jax
+  - conda-forge::jaxlib=*=cuda12*
+  - conda-forge::pytorch-gpu
+  # Build multi_cdist and its Pythran extension.
+  - conda-forge::pip
+  - conda-forge::meson-python
+  - conda-forge::pythran>=0.19
+variables:
+  # Preserve the float64 inputs used for comparison with SciPy.
+  JAX_ENABLE_X64: "true"
+  # Share GPU memory with CuPy and PyTorch.
+  XLA_PYTHON_CLIENT_PREALLOCATE: "false"
