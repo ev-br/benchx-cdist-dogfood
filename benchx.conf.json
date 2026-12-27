@@ -8,7 +8,7 @@
         "mode": "fixed",
         "levels": [
           {"unit": "process", "n": 1},
-          {"unit": "value", "n": 5}
+          {"unit": "value", "n": 1}
         ]
       },
       "calibration": {"mode": "adaptive", "minimum_sample_seconds": 0.02},
