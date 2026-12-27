@@ -8,31 +8,18 @@ from array_api_compat import (
     is_numpy_namespace as is_numpy, is_torch_namespace as is_torch,
     is_cupy_namespace as is_cupy, is_jax_namespace as is_jax,
 )
-from scipy.spatial.distance import cdist as scipy_cdist
 
-# XXX move to conftest.py
-from benchx.pytest import array_meter_defaults as benchx_meter_defaults
-
-
-try:
-    import cupy as cp
-    from cupyx.scipy.spatial.distance import cdist as cupy_cdist
-    HAVE_CUPY = True
-except (ModuleNotFoundError, ImportError):
-    HAVE_CUPY = False
-
-try:
-   import torch
-#   torch.set_default_device("cuda")
-   HAVE_TORCH = True
-except (ModuleNotFoundError, ImportError):
-   HAVE_TORCH = False
-
+import torch
+import cupy as cp
 import jax
 import jax.numpy as jnp
 
+from cupyx.scipy.spatial.distance import cdist as cupy_cdist
+from scipy.spatial.distance import cdist as scipy_cdist
 
-SIZES = (64, 512, 2048)
+# jitted and pythran-compiled distance functions
+import multi_cdist
+
 
 BACKENDS = {
     "numpy": np,
@@ -74,26 +61,16 @@ def xp_device_pair(value):
         if xp_name == "torch":
              device = device_name
         elif xp_name == "jax.numpy":
-             device = jax.device(backend=device_name)[0]
+             device = jax.devices(backend=device_name)[0]
 
     return xp, device
-
-
-def scipy_namespace_for(xp):
-    if is_numpy(xp):
-        return scipy
-    elif is_cupy(xp):
-        return cupyx.scipy
-    elif is_torch(xp):
-        return torch
-    else:
-       raise ValueError(f"{xp = } not understood.")
 
 
 def get_cdist_func(xp):
     if is_numpy(xp):
        return scipy_cdist
     if is_cupy(xp):
+       # NB: raises RuntimeError unless `cuvs` is importable
        return cupy_cdist
     if is_torch(xp):
        return torch.cdist
@@ -101,49 +78,92 @@ def get_cdist_func(xp):
        raise ValueError(f"No native cdist for {xp = }.")
 
 
-def cdist_generic(x, y, xp):
-   return xp.sqrt(xp.sum(xp.square(x[:, None, :] - y[None, :, :]), axis=-1))
+def get_cdist_func_jit(xp):
+    if is_numpy(xp):
+       return multi_cdist.cdist_pythran
+    if is_torch(xp):
+       return multi_cdist.cdist_dynamo
+    if is_jax(xp):
+       return multi_cdist.cdist_jaxjit
 
 
-# NB: cupy_cdist raises RuntimeError unless `cuvs` is importable
-dist_funcs = {
-    "numpy": scipy_cdist,
-    "cupy": cupy_cdist,
-    "torch": torch.cdist,
-}
+def get_meter_for(xp, device):
+    if is_jax(xp):
+        return "bx:jax"
+    if is_cupy(xp):
+        return "bx:cupy"
+    if is_torch(xp):
+        return "bx:torch-cuda" if device == "cuda" else None
+    return None
+
+
+SIZES = (64, 512, 2048)
 
 
 @pytest.mark.parametrize("size", SIZES)
 @pytest.mark.parametrize("backend", ["numpy", "cupy", "torch:cpu", "torch:cuda"])
-def test_cdist_native(backend, size):
+def test_cdist_native(benchmark, backend, size):
     a, b = np.random.default_rng(42).standard_normal((2, size, 3), dtype=np.float64)
     baseline = scipy_cdist(a, b)
 
     xp, device = xp_device_pair(backend)
-    dist_func = get_cdist_func(xp)
-
     a, b = xp.asarray(a, device=device), xp.asarray(b, device=device)
 
+    # backend-specific distance function
+    dist_func = get_cdist_func(xp)
+
+    benchmark.meter = get_meter_for(xp, device)  # XXX
+
     # benchmark
-###    distances = benchmark(dist_func, a, b)
-    distances = dist_func(a, b)
+    distances = benchmark(dist_func, a, b)
 
     # verify
     xpx.testing.assert_close(distances, xp.asarray(baseline, device=device), atol=1e-11, rtol=1e-11)
 
 
-
-
 @pytest.mark.parametrize("size", SIZES)
-@pytest.mark.parametrize("backend", ["numpy", "cupy", "torch:cpu", "torch:cuda", "jax.cpu"])
-def test_cdist_generic(backend, size):
+@pytest.mark.parametrize(
+     "backend",
+     ["numpy", "cupy", "torch:cpu", "torch:cuda", "jax.numpy:cpu", "jax.numpy:cuda"]
+)
+def test_cdist_generic(benchmark, backend, size):
     a, b = np.random.default_rng(42).standard_normal((2, size, 3), dtype=np.float64)
     baseline = scipy_cdist(a, b)
 
     xp, device = xp_device_pair(backend)
-
     a, b = xp.asarray(a, device=device), xp.asarray(b, device=device)
 
-    distances = cdist_generic(a, b, xp)
+    # backend-specific distance function (eager)
+    dist_func = multi_cdist.cdist_generic
 
+    benchmark.meter = get_meter_for(xp, device)  # XXX
+
+    # benchmark
+    distances = benchmark(dist_func, a, b, xp)
+
+    # verify
+    xpx.testing.assert_close(distances, xp.asarray(baseline, device=device), atol=1e-11, rtol=1e-11)
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize(
+    "backend",
+    ["numpy", "torch:cpu", "torch:cuda", "jax.numpy:cpu", "jax.numpy:cuda"]
+)
+def test_cdist_jitted(benchmark, backend, size):
+    a, b = np.random.default_rng(42).standard_normal((2, size, 3), dtype=np.float64)
+    baseline = scipy_cdist(a, b)
+
+    xp, device = xp_device_pair(backend)
+    a, b = xp.asarray(a, device=device), xp.asarray(b, device=device)
+
+    # backend-specific distance function (jit / pythran)
+    dist_func = get_cdist_func_jit(xp)
+
+    benchmark.meter = get_meter_for(xp, device)   # XXX
+
+    # benchmark
+    distances = benchmark(dist_func, a, b, xp)
+
+    # verify
     xpx.testing.assert_close(distances, xp.asarray(baseline, device=device), atol=1e-11, rtol=1e-11)
